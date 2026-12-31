@@ -1,0 +1,9 @@
+{
+  "name": "ci-probe",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "setup:github-ci": "echo setup-ok",
+    "gen-bundle:ios": "mkdir -p ios && printf 'probe-bundle\\n' > ios/main.jsbundle"
+  }
+}

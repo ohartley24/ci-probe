@@ -1,0 +1,11 @@
+name: setup-ci-js-deps (caller stub)
+description: Caller-side stub for local action referenced by metamask-mobile ci.yml
+inputs:
+  runner_provider:
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: echo "setup-ci-js-deps stub"

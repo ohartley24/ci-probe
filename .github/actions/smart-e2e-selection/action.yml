@@ -1,0 +1,43 @@
+name: smart-e2e-selection (caller stub)
+description: Caller-side stub for local action referenced by metamask-mobile ci.yml
+inputs:
+  github-token:
+    required: false
+    default: ''
+  pr-number:
+    required: false
+    default: ''
+  repository:
+    required: false
+    default: ''
+  post-comment:
+    required: false
+    default: 'false'
+  base-ref:
+    required: false
+    default: ''
+  analyzer-ref:
+    required: false
+    default: ''
+  litellm-api-key:
+    required: false
+    default: ''
+  langfuse-public-key:
+    required: false
+    default: ''
+  langfuse-secret-key:
+    required: false
+    default: ''
+  token-exchange-url:
+    required: false
+    default: ''
+outputs:
+  ai_tags_accepted:
+    value: 'false'
+  ai_e2e_test_tags:
+    value: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: echo "smart-e2e-selection stub"

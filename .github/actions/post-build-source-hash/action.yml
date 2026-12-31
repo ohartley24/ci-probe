@@ -1,0 +1,22 @@
+name: post-build-source-hash (caller stub)
+description: Caller-side stub for local action referenced by metamask-mobile ci.yml
+inputs:
+  github-token:
+    required: false
+    default: ''
+  post-status:
+    required: false
+    default: 'false'
+  target-sha:
+    required: false
+    default: ''
+outputs:
+  fingerprint:
+    description: Dummy fingerprint
+    value: ${{ steps.o.outputs.fingerprint }}
+runs:
+  using: composite
+  steps:
+    - id: o
+      shell: bash
+      run: echo "fingerprint=stub-fingerprint" >> "$GITHUB_OUTPUT"

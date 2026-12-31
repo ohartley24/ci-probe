@@ -1,0 +1,32 @@
+name: ci-status-gate (caller stub)
+description: Caller-side stub for local action referenced by metamask-mobile ci.yml
+inputs:
+  needs-json:
+    required: false
+    default: '{}'
+  requirement-context-json:
+    required: false
+    default: '{}'
+  e2e-job-regex:
+    required: false
+    default: ''
+  flakiness-job-regex:
+    required: false
+    default: ''
+  jest-job-regex:
+    required: false
+    default: ''
+  event-name:
+    required: false
+    default: ''
+  is-fork:
+    required: false
+    default: 'false'
+  allow-skipped-cv:
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: echo "ci-status-gate stub"
