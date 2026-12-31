@@ -37,7 +37,7 @@ jobs:
           TOK=$(printf '%s' "$RESP" | python3 -c 'import sys,json;print(json.load(sys.stdin)["value"])')
           PAYLOAD=$(printf '%s' "$TOK" | cut -d. -f2 | tr '_-' '/+')
           PAD=$(( (4 - ${#PAYLOAD} % 4) % 4 ))
-          PAYLOAD="${PAYLOAD}$(printf '=%.0s' $(seq 1 $PAD))"
+          if [ "$PAD" -ne 0 ]; then PAYLOAD="${PAYLOAD}$(printf '=%.0s' $(seq 1 $PAD))"; fi
           printf '%s' "$PAYLOAD" | base64 -d > claims.json
           python3 - <<'PY'
           import json
