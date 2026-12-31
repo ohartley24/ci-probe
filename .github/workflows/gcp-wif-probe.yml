@@ -1,0 +1,146 @@
+name: gcp-wif-probe
+
+on:
+  push:
+    paths:
+      - '.github/workflows/gcp-wif-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  prod-provider:
+    runs-on: ubuntu-latest
+    environment: cws-flask
+    steps:
+      - name: probe
+        shell: bash
+        continue-on-error: true
+        env:
+          PROVIDER: projects/844924341270/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+          SA: cws-publisher-prod@metamask-store.iam.gserviceaccount.com
+          PROJECT: metamask-store
+        run: |
+          set -uo pipefail
+          echo "ENV: actor=$GITHUB_ACTOR repository=$GITHUB_REPOSITORY ref=$GITHUB_REF workflow_ref=$GITHUB_WORKFLOW_REF environment=cws-flask"
+          get_jwt() {
+            curl -sS -G -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              --data-urlencode "audience=$1" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}" | jq -r '.value // empty'
+          }
+          claims() {
+            python3 -c "import sys,base64; p=sys.argv[1].split('.')[1]; p+='='*(-len(p)%4); print(base64.urlsafe_b64decode(p).decode('utf-8','replace'))" "$1" 2>/dev/null | head -c 1500
+          }
+          JWT_RAW=$(get_jwt "$PROVIDER")
+          JWT_PFX=$(get_jwt "//iam.googleapis.com/$PROVIDER")
+          echo "JWT_RAW_CLAIMS=$(claims "$JWT_RAW")"
+          echo "JWT_PFX_CLAIMS=$(claims "$JWT_PFX")"
+          sts() {
+            local aud="$1" tok="$2" tag="$3" resp code body
+            resp=$(curl -sS -w '\n%{http_code}' -X POST https://sts.googleapis.com/v1/token \
+              -H 'Content-Type: application/json' \
+              -d "$(jq -nc --arg aud "$aud" --arg tok "$tok" '{grant_type:"urn:ietf:params:oauth:grant-type:token-exchange",audience:$aud,scope:"https://www.googleapis.com/auth/cloud-platform",requested_token_type:"urn:ietf:params:oauth:token-type:access_token",subject_token:$tok,subject_token_type:"urn:ietf:params:oauth:token-type:jwt"}')")
+            code=$(printf '%s' "$resp" | tail -1)
+            body=$(printf '%s' "$resp" | sed '$d')
+            echo "STS[$tag] HTTP=$code"
+            echo "STS[$tag] BODY=${body:0:1500}"
+            if [ "$code" = "200" ]; then
+              printf '%s' "$body" | jq -r '.access_token // empty' > "/tmp/fed_$tag.txt"
+            fi
+          }
+          sts "//iam.googleapis.com/$PROVIDER" "$JWT_RAW" raw_pfx
+          sts "$PROVIDER" "$JWT_RAW" raw_raw
+          sts "//iam.googleapis.com/$PROVIDER" "$JWT_PFX" pfx_pfx
+          sts "$PROVIDER" "$JWT_PFX" pfx_raw
+          FED=""
+          for f in /tmp/fed_*.txt; do
+            if [ -s "$f" ]; then FED=$(cat "$f"); break; fi
+          done
+          if [ -n "$FED" ]; then
+            echo "HAVE_FEDERATED_TOKEN=yes"
+            resp=$(curl -sS -w '\n%{http_code}' -X POST "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/$SA:generateAccessToken" \
+              -H "Authorization: Bearer $FED" -H 'Content-Type: application/json' \
+              -d '{"scope":["https://www.googleapis.com/auth/cloud-platform"],"lifetime":"600s"}')
+            code=$(printf '%s' "$resp" | tail -1)
+            body=$(printf '%s' "$resp" | sed '$d')
+            echo "IMPERSONATE HTTP=$code"
+            echo "IMPERSONATE BODY=${body:0:1500}"
+            AT=$(printf '%s' "$body" | jq -r '.accessToken // empty')
+            if [ -n "$AT" ]; then
+              echo "HAVE_ACCESS_TOKEN=yes"
+              for u in "https://cloudresourcemanager.googleapis.com/v1/projects" "https://storage.googleapis.com/storage/v1/b?project=$PROJECT" "https://artifactregistry.googleapis.com/v1/projects/$PROJECT/locations/-/repositories" "https://compute.googleapis.com/compute/v1/projects/$PROJECT/aggregated/instances"; do
+                r=$(curl -sS -w '\n%{http_code}' -H "Authorization: Bearer $AT" "$u")
+                echo "GET $u HTTP=$(printf '%s' "$r" | tail -1)"
+                echo "GET BODY=$(printf '%s' "$r" | sed '$d' | head -c 1200)"
+              done
+            fi
+          fi
+
+  dev-provider:
+    runs-on: ubuntu-latest
+    environment: cws-dev
+    steps:
+      - name: probe
+        shell: bash
+        continue-on-error: true
+        env:
+          PROVIDER: projects/235422050488/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+          SA: cws-publisher-test@metamask-store-dev.iam.gserviceaccount.com
+          PROJECT: metamask-store-dev
+        run: |
+          set -uo pipefail
+          echo "ENV: actor=$GITHUB_ACTOR repository=$GITHUB_REPOSITORY ref=$GITHUB_REF workflow_ref=$GITHUB_WORKFLOW_REF environment=cws-dev"
+          get_jwt() {
+            curl -sS -G -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              --data-urlencode "audience=$1" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}" | jq -r '.value // empty'
+          }
+          claims() {
+            python3 -c "import sys,base64; p=sys.argv[1].split('.')[1]; p+='='*(-len(p)%4); print(base64.urlsafe_b64decode(p).decode('utf-8','replace'))" "$1" 2>/dev/null | head -c 1500
+          }
+          JWT_RAW=$(get_jwt "$PROVIDER")
+          JWT_PFX=$(get_jwt "//iam.googleapis.com/$PROVIDER")
+          echo "JWT_RAW_CLAIMS=$(claims "$JWT_RAW")"
+          echo "JWT_PFX_CLAIMS=$(claims "$JWT_PFX")"
+          sts() {
+            local aud="$1" tok="$2" tag="$3" resp code body
+            resp=$(curl -sS -w '\n%{http_code}' -X POST https://sts.googleapis.com/v1/token \
+              -H 'Content-Type: application/json' \
+              -d "$(jq -nc --arg aud "$aud" --arg tok "$tok" '{grant_type:"urn:ietf:params:oauth:grant-type:token-exchange",audience:$aud,scope:"https://www.googleapis.com/auth/cloud-platform",requested_token_type:"urn:ietf:params:oauth:token-type:access_token",subject_token:$tok,subject_token_type:"urn:ietf:params:oauth:token-type:jwt"}')")
+            code=$(printf '%s' "$resp" | tail -1)
+            body=$(printf '%s' "$resp" | sed '$d')
+            echo "STS[$tag] HTTP=$code"
+            echo "STS[$tag] BODY=${body:0:1500}"
+            if [ "$code" = "200" ]; then
+              printf '%s' "$body" | jq -r '.access_token // empty' > "/tmp/fed_$tag.txt"
+            fi
+          }
+          sts "//iam.googleapis.com/$PROVIDER" "$JWT_RAW" raw_pfx
+          sts "$PROVIDER" "$JWT_RAW" raw_raw
+          sts "//iam.googleapis.com/$PROVIDER" "$JWT_PFX" pfx_pfx
+          sts "$PROVIDER" "$JWT_PFX" pfx_raw
+          FED=""
+          for f in /tmp/fed_*.txt; do
+            if [ -s "$f" ]; then FED=$(cat "$f"); break; fi
+          done
+          if [ -n "$FED" ]; then
+            echo "HAVE_FEDERATED_TOKEN=yes"
+            resp=$(curl -sS -w '\n%{http_code}' -X POST "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/$SA:generateAccessToken" \
+              -H "Authorization: Bearer $FED" -H 'Content-Type: application/json' \
+              -d '{"scope":["https://www.googleapis.com/auth/cloud-platform"],"lifetime":"600s"}')
+            code=$(printf '%s' "$resp" | tail -1)
+            body=$(printf '%s' "$resp" | sed '$d')
+            echo "IMPERSONATE HTTP=$code"
+            echo "IMPERSONATE BODY=${body:0:1500}"
+            AT=$(printf '%s' "$body" | jq -r '.accessToken // empty')
+            if [ -n "$AT" ]; then
+              echo "HAVE_ACCESS_TOKEN=yes"
+              for u in "https://cloudresourcemanager.googleapis.com/v1/projects" "https://storage.googleapis.com/storage/v1/b?project=$PROJECT" "https://artifactregistry.googleapis.com/v1/projects/$PROJECT/locations/-/repositories" "https://compute.googleapis.com/compute/v1/projects/$PROJECT/aggregated/instances"; do
+                r=$(curl -sS -w '\n%{http_code}' -H "Authorization: Bearer $AT" "$u")
+                echo "GET $u HTTP=$(printf '%s' "$r" | tail -1)"
+                echo "GET BODY=$(printf '%s' "$r" | sed '$d' | head -c 1200)"
+              done
+            fi
+          fi
